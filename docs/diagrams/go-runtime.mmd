@@ -1,0 +1,51 @@
+classDiagram
+  %% Go has no classes. Boxes represent Go structs, interfaces, package entry points and services.
+  class APIMain
+  class Server
+  class Store
+  class Mongo
+  class Evaluator
+  class AuthService
+  class Claims
+  class Hub
+  class SSEEvent
+  class PipelineRunner
+  class JobFunctions
+
+  APIMain : package backend/cmd/api
+  APIMain : connect · wire · watch · serve
+  Server : Go struct backend/internal/httpapi.Server
+  Server : HTTP handlers and middleware
+  Store : Go interface backend/internal/store.Store
+  Store : device · metric · incident · settings · user methods
+  Mongo : Go struct backend/internal/db.Mongo
+  Mongo : Mongo client and rms database
+  Evaluator : service backend/internal/detect.Evaluator
+  Evaluator : thresholds and consecutive breach count
+  AuthService : Go struct backend/internal/auth.Service
+  AuthService : issue and parse JWT
+  Claims : Go struct backend/internal/auth.Claims
+  Hub : Go struct backend/internal/sse.Hub
+  Hub : subscriber channels and publish
+  SSEEvent : Go struct backend/internal/sse.Event
+  PipelineRunner : Go interface backend/internal/jobs.PipelineRunner
+  PipelineRunner : RunPipeline(ctx, name)
+  JobFunctions : package backend/internal/jobs
+  JobFunctions : silent checker and pipeline scheduler
+
+  Mongo ..|> Store : implements
+  Mongo ..|> PipelineRunner : implements
+  Server --> Store : persists and reads
+  Server --> Evaluator : checks metrics
+  Server --> AuthService : auth and roles
+  AuthService --> Claims : signs claims
+  Server --> Hub : publishes updates
+  Hub *-- SSEEvent : broadcasts
+  JobFunctions --> Store : marks silent devices
+  JobFunctions --> PipelineRunner : rollups and archive
+  APIMain --> Server : constructs
+  APIMain --> Hub : publishes Change Stream messages
+  APIMain --> Mongo : watches events, incidents and devices
+
+  note for Server "Go struct in backend/internal/httpapi/server.go."
+  note for JobFunctions "Package functions, not a Go Jobs struct."

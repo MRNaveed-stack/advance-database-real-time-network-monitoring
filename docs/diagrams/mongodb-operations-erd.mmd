@@ -1,0 +1,101 @@
+erDiagram
+  DEVICES {
+    string deviceId PK
+  }
+  EVENTS {
+    string eventId PK
+  }
+  INCIDENTS {
+    string incidentId PK
+  }
+  USERS {
+    string userId PK
+    string email UK
+    string passwordHash
+    string role
+    bool forcePasswordChange
+  }
+  SETTINGS {
+    string settingKey PK
+    object thresholds
+    int pollingIntervalSeconds
+    int consecutiveBreaches
+    object retentionPolicy
+  }
+  SERVICES {
+    string serviceId PK
+    string deviceId FK
+    string checkType
+    string target
+    string expectedState
+    string currentState
+    date lastCheckedAt
+  }
+  DEVICE_LINKS {
+    string linkId PK
+    string from FK
+    string to FK
+    string type
+    bool isSimulated
+    string simulationSource
+  }
+  METRICS_ROLLUP_1H {
+    string deviceId FK
+    date timestamp
+    int sampleCount
+    number cpuAvg
+    number latencyAvg
+  }
+  METRICS_ROLLUP_1D {
+    string deviceId FK
+    date timestamp
+    int sampleCount
+    number cpuAvg
+    number latencyAvg
+  }
+  LIVE_FEED {
+    string eventId
+    string deviceId
+    date timestamp
+    string eventType
+    string severity
+  }
+  STREAM_STATE {
+    string streamName PK
+    object resumeToken
+    date updatedAt
+  }
+  INCIDENTS_ARCHIVE {
+    string incidentId
+    string status
+    date archivedAt
+  }
+  METRICS_OVERFLOW {
+    date timestamp
+    object metadata
+    object payload
+  }
+  METRICS_BULK_DEMO {
+    date timestamp
+    object metadata
+    string demoSeed
+    number cpuUsage
+  }
+  METRICS_QUERY_DEMO {
+    object metadata
+    date timestamp
+    string demoSeed
+    number cpuUsage
+  }
+
+  DEVICES ||--o{ SERVICES : deviceId
+  DEVICES ||--o{ DEVICE_LINKS : from_or_to
+  DEVICES ||--o{ METRICS_ROLLUP_1H : deviceId
+  DEVICES ||--o{ METRICS_ROLLUP_1D : deviceId
+  EVENTS ||--o{ LIVE_FEED : copied_eventId
+  INCIDENTS ||--o| INCIDENTS_ARCHIVE : copied_incidentId
+
+  %% ID fields refer to core collections but are not enforced foreign keys.
+  %% incident assignee is plain text, not a user reference.
+  %% services and metrics_overflow have schema but no active runtime write path.
+  %% metrics_bulk_demo is time-series; metrics_query_demo is a regular indexed collection.

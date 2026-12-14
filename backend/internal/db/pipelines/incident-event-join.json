@@ -1,0 +1,10 @@
+﻿[
+  {"$match": {"deviceId": {"$exists": true}}},
+  {"$unwind": "$eventIds"},
+  {"$lookup": {"from": "events", "localField": "eventIds", "foreignField": "eventId", "as": "matchedEvent"}},
+  {"$unwind": {"path": "$matchedEvent", "preserveNullAndEmptyArrays": true}},
+  {"$addFields": {"matchedSeverity": "$matchedEvent.severity"}},
+  {"$group": {"_id": "$severity", "incidentCount": {"$sum": 1}, "eventCount": {"$sum": {"$cond": [{"$ifNull": ["$matchedEvent.eventId", false]}, 1, 0]}}, "incidentIds": {"$addToSet": "$incidentId"}}},
+  {"$sort": {"incidentCount": -1}},
+  {"$project": {"_id": 0, "severity": "$_id", "incidentCount": 1, "eventCount": 1, "incidentIds": 1}}
+]

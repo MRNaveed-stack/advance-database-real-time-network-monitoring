@@ -1,0 +1,81 @@
+#cloud-config
+write_files:
+  - path: /usr/local/sbin/rms-bootstrap-agent
+    owner: root:root
+    permissions: '0750'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      REGION='@@AWS_REGION@@'
+      PARAMETER_PATH='@@PARAMETER_PATH@@'
+      DEVICE_ID='@@DEVICE_ID@@'
+      DEVICE_NAME='@@DEVICE_NAME@@'
+      for attempt in $(seq 1 8); do
+        if apt-get update -o Acquire::Retries=5; then break; fi
+        [ "$attempt" -lt 8 ] || { logger -t rms-bootstrap-agent 'Ubuntu package index failed after retries.'; exit 1; }
+        sleep 15
+      done
+      apt-get -o Acquire::Retries=5 install -y awscli ca-certificates curl
+      useradd --system --home-dir /var/lib/rms-agent --create-home --shell /usr/sbin/nologin --groups adm rms || true
+      install -d -o rms -g rms -m 0750 /opt/rms/releases /var/lib/rms-agent
+      cat > /etc/systemd/system/rms-agent.service <<'UNIT'
+      [Unit]
+      Description=RMS VM telemetry agent
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      Type=simple
+      User=rms
+      Group=rms
+      SupplementaryGroups=adm
+      EnvironmentFile=/etc/rms/agent.env
+      ExecStart=/opt/rms/current/rms-agent
+      Restart=on-failure
+      RestartSec=5
+      NoNewPrivileges=true
+      PrivateTmp=true
+      ProtectSystem=strict
+      ProtectHome=true
+      ReadWritePaths=/var/lib/rms-agent
+      [Install]
+      WantedBy=multi-user.target
+      UNIT
+      cat > /usr/local/sbin/rms-deploy-agent <<'DEPLOY'
+      #!/usr/bin/env bash
+      set -euo pipefail
+      release_id="$1"
+      bucket="$2"
+      api_url="$3"
+      region='@@AWS_REGION@@'
+      parameter_path='@@PARAMETER_PATH@@'
+      device_id='@@DEVICE_ID@@'
+      device_name='@@DEVICE_NAME@@'
+      token=$(aws ssm get-parameter --region "$region" --name "$parameter_path/ingest/$device_id" --with-decryption --query Parameter.Value --output text)
+      arch=$(uname -m)
+      case "$arch" in aarch64) arch=arm64 ;; x86_64) arch=amd64 ;; *) echo 'Unsupported CPU architecture.' >&2; exit 1 ;; esac
+      release_dir="/opt/rms/releases/$release_id"
+      install -d -o rms -g rms -m 0750 "$release_dir"
+      aws s3 cp "s3://$bucket/releases/$release_id/agent/linux/$arch/rms-agent" "$release_dir/rms-agent" --only-show-errors
+      checksum_manifest=$(mktemp /run/rms-checksums.XXXXXX)
+      trap 'rm -f "$checksum_manifest"' EXIT
+      aws s3 cp "s3://$bucket/releases/$release_id/SHA256SUMS" "$checksum_manifest" --only-show-errors
+      expected_checksum=$(awk -v path="agent/linux/$arch/rms-agent" '$2 == path { print $1 }' "$checksum_manifest")
+      actual_checksum=$(sha256sum "$release_dir/rms-agent" | awk '{ print $1 }')
+      [ -n "$expected_checksum" ] && [ "$expected_checksum" = "$actual_checksum" ] || { echo 'Agent binary checksum verification failed.' >&2; exit 1; }
+      chown rms:rms "$release_dir/rms-agent"
+      chmod 0750 "$release_dir/rms-agent"
+      printf 'RMS_DEVICE_ID=%s\nRMS_DEVICE_NAME=%s\nRMS_DEVICE_TYPE=linux\nRMS_API_URL=%s\nRMS_INGEST_TOKEN=%s\nRMS_POLL_INTERVAL=15s\n' "$device_id" "$device_name" "$api_url" "$token" > /etc/rms/agent.env
+      unset token
+      chown root:rms /etc/rms/agent.env
+      chmod 0640 /etc/rms/agent.env
+      ln -sfn "$release_dir" /opt/rms/current
+      systemctl daemon-reload
+      systemctl enable --now rms-agent.service
+      systemctl restart rms-agent.service
+      DEPLOY
+      chmod 0750 /usr/local/sbin/rms-deploy-agent
+      install -d -o root -g rms -m 0750 /etc/rms
+      logger -t rms-bootstrap-agent "SSM-managed agent host $DEVICE_ID is ready for a release."
+runcmd:
+  - [bash, -lc, /usr/local/sbin/rms-bootstrap-agent]

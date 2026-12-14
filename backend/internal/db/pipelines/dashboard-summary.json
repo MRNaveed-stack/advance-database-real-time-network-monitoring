@@ -1,0 +1,20 @@
+﻿[
+  {"$facet": {
+    "deviceHealth": [
+      {"$group": {"_id": "$status", "count": {"$sum": 1}}},
+      {"$sort": {"_id": 1}},
+      {"$project": {"_id": 0, "status": "$_id", "count": 1}}
+    ],
+    "openIncidentsBySeverity": [
+      {"$limit": 1},
+      {"$lookup": {"from": "incidents", "pipeline": [{"$match": {"status": {"$ne": "resolved"}}}, {"$group": {"_id": "$severity", "count": {"$sum": 1}}}], "as": "counts"}},
+      {"$project": {"_id": 0, "counts": 1}}
+    ],
+    "recentEvents": [
+      {"$limit": 1},
+      {"$lookup": {"from": "events", "pipeline": [{"$sort": {"timestamp": -1}}, {"$limit": 20}, {"$project": {"_id": 0, "eventId": 1, "deviceId": 1, "timestamp": 1, "severity": 1, "message": 1}}], "as": "items"}},
+      {"$project": {"_id": 0, "items": 1}}
+    ],
+    "totalDevices": [{"$count": "count"}]
+  }}
+]

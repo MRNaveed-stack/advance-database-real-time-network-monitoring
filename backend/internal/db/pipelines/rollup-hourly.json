@@ -1,0 +1,30 @@
+﻿[
+  {"$match": {"metadata.deviceId": {"$exists": true}}},
+  {"$unionWith": {"coll": "metrics_bulk_demo", "pipeline": [{"$match": {"metadata.deviceId": {"$exists": true}}}]}},
+  {"$sort": {"timestamp": 1}},
+  {"$addFields": {"timestampHour": {"$dateTrunc": {"date": "$timestamp", "unit": "hour"}}}},
+  {"$set": {"sourceName": "$metadata.sourceType"}},
+  {"$group": {
+    "_id": {"deviceId": "$metadata.deviceId", "timestamp": "$timestampHour"},
+    "sampleCount": {"$sum": 1},
+    "cpuAvg": {"$avg": "$cpuUsage"},
+    "cpuMin": {"$min": "$cpuUsage"},
+    "cpuMax": {"$max": "$cpuUsage"},
+    "memoryAvg": {"$avg": "$memoryUsage"},
+    "memoryMin": {"$min": "$memoryUsage"},
+    "memoryMax": {"$max": "$memoryUsage"},
+    "diskAvg": {"$avg": "$diskUsage"},
+    "bandwidthInAvg": {"$avg": "$bandwidthIn"},
+    "bandwidthOutAvg": {"$avg": "$bandwidthOut"},
+    "latencyAvg": {"$avg": "$latencyMs"},
+    "latencyMax": {"$max": "$latencyMs"},
+    "packetLossAvg": {"$avg": "$packetLossPct"},
+    "availabilityAvg": {"$avg": "$availability"},
+    "firstSample": {"$first": "$timestamp"},
+    "lastSample": {"$last": "$timestamp"},
+    "sourceTypes": {"$addToSet": "$sourceName"},
+    "availabilitySamples": {"$push": "$availability"}
+  }},
+  {"$project": {"_id": 0, "deviceId": "$_id.deviceId", "timestamp": "$_id.timestamp", "sampleCount": 1, "cpuAvg": {"$ifNull": ["$cpuAvg", "$$REMOVE"]}, "cpuMin": {"$ifNull": ["$cpuMin", "$$REMOVE"]}, "cpuMax": {"$ifNull": ["$cpuMax", "$$REMOVE"]}, "memoryAvg": {"$ifNull": ["$memoryAvg", "$$REMOVE"]}, "memoryMin": {"$ifNull": ["$memoryMin", "$$REMOVE"]}, "memoryMax": {"$ifNull": ["$memoryMax", "$$REMOVE"]}, "diskAvg": {"$ifNull": ["$diskAvg", "$$REMOVE"]}, "bandwidthInAvg": {"$ifNull": ["$bandwidthInAvg", "$$REMOVE"]}, "bandwidthOutAvg": {"$ifNull": ["$bandwidthOutAvg", "$$REMOVE"]}, "latencyAvg": {"$ifNull": ["$latencyAvg", "$$REMOVE"]}, "latencyMax": {"$ifNull": ["$latencyMax", "$$REMOVE"]}, "packetLossAvg": {"$ifNull": ["$packetLossAvg", "$$REMOVE"]}, "availabilityAvg": {"$ifNull": ["$availabilityAvg", "$$REMOVE"]}, "firstSample": 1, "lastSample": 1, "sourceTypes": 1, "availabilitySamples": 1, "schemaVersion": {"$literal": 1}}},
+  {"$merge": {"into": "metrics_rollup_1h", "on": ["deviceId", "timestamp"], "whenMatched": "replace", "whenNotMatched": "insert"}}
+]

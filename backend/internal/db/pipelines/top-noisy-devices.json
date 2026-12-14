@@ -1,0 +1,9 @@
+﻿[
+  {"$match": {"deviceId": {"$exists": true}}},
+  {"$group": {"_id": "$deviceId", "eventCount": {"$sum": 1}, "criticalCount": {"$sum": {"$cond": [{"$eq": ["$severity", "critical"]}, 1, 0]}}}},
+  {"$sort": {"eventCount": -1, "_id": 1}},
+  {"$skip": 0},
+  {"$limit": 10},
+  {"$project": {"_id": 0, "deviceId": "$_id", "eventCount": 1, "criticalCount": 1}}
+]
+

@@ -1,0 +1,4 @@
+﻿[
+  {"$match": {"latencyMs": {"$gte": 0}}},
+  {"$bucket": {"groupBy": "$latencyMs", "boundaries": [0, 25, 50, 100, 250, 500, 1000], "default": "1000+ ms", "output": {"count": {"$sum": 1}, "averageMs": {"$avg": "$latencyMs"}}}}
+]

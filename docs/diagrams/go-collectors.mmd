@@ -1,0 +1,49 @@
+classDiagram
+  class AgentMain
+  class Config
+  class Collector
+  class SystemCollector
+  class Tailer
+  class Spool
+  class ShipClient
+  class SimulatorMain
+  class Device
+  class MetricsBatch
+  class LogsBatch
+
+  AgentMain : process agent/cmd/rms-agent
+  AgentMain : register device and send telemetry
+  Config : Go struct agent/internal/config.Config
+  Config : device ID, API URL, poll interval
+  Config : selected interface CIDRs; optional log paths
+  Collector : Go interface agent/internal/collect.Collector
+  Collector : Snapshot(ctx, deviceID)
+  SystemCollector : Go struct agent/internal/collect.SystemCollector
+  SystemCollector : CPU, memory, disk, bandwidth counters
+  SystemCollector : TCP probe latency/availability
+  Tailer : Go struct agent/internal/logs.Tailer
+  Tailer : reads only explicitly configured paths
+  Spool : Go struct agent/internal/ship.Spool
+  Spool : bounded JSONL retry queue
+  ShipClient : Go struct shared/ship.Client
+  SimulatorMain : process simulator/cmd/rms-sim
+  SimulatorMain : sends simulated device and scenario batches
+  Device : shared telemetry type
+  MetricsBatch : shared telemetry type
+  LogsBatch : shared telemetry type
+
+  SystemCollector ..|> Collector : implements
+  AgentMain --> Config : loads
+  AgentMain --> Collector : snapshots
+  AgentMain --> Tailer : optional configured logs
+  AgentMain --> Spool : queues failed posts
+  AgentMain --> ShipClient : posts to API
+  AgentMain --> Device : registers
+  AgentMain --> MetricsBatch : sends metrics
+  AgentMain --> LogsBatch : only when log paths configured
+  SimulatorMain --> Device : registers simulated devices
+  SimulatorMain --> MetricsBatch : synthetic telemetry
+  SimulatorMain --> LogsBatch : synthetic logs
+
+  note for AgentMain "Ubuntu has no log paths, so it sends no new logs. Its interface CIDR allowlist is unset."
+  note for SimulatorMain "Simulator records are marked sourceType=simulated."

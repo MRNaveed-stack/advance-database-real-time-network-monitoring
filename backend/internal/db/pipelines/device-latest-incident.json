@@ -1,0 +1,15 @@
+﻿[
+  {"$lookup": {
+    "from": "incidents",
+    "let": {"device": "$deviceId"},
+    "pipeline": [
+      {"$match": {"$expr": {"$in": ["$$device", "$affectedDeviceIds"]}}},
+      {"$sort": {"lastSeenAt": -1}},
+      {"$limit": 1},
+      {"$project": {"_id": 0, "incidentId": 1, "title": 1, "status": 1, "severity": 1, "lastSeenAt": 1}}
+    ],
+    "as": "latestIncident"
+  }},
+  {"$addFields": {"latestIncident": {"$first": "$latestIncident"}}},
+  {"$project": {"_id": 0, "deviceId": 1, "name": 1, "status": 1, "latestIncident": 1}}
+]

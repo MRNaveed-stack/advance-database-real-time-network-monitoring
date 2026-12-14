@@ -1,0 +1,74 @@
+#cloud-config
+write_files:
+  - path: /usr/local/sbin/rms-bootstrap-simulator
+    owner: root:root
+    permissions: '0750'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      REGION='@@AWS_REGION@@'
+      PARAMETER_PATH='@@PARAMETER_PATH@@'
+      DEVICE_ID='@@DEVICE_ID@@'
+      for attempt in $(seq 1 8); do
+        if apt-get update -o Acquire::Retries=5; then break; fi
+        [ "$attempt" -lt 8 ] || { logger -t rms-bootstrap-simulator 'Ubuntu package index failed after retries.'; exit 1; }
+        sleep 15
+      done
+      apt-get -o Acquire::Retries=5 install -y awscli ca-certificates curl
+      useradd --system --home-dir /var/lib/rms-sim --create-home --shell /usr/sbin/nologin rms || true
+      install -d -o rms -g rms -m 0750 /opt/rms/releases /var/lib/rms-sim /etc/rms
+      cat > /etc/systemd/system/rms-simulator.service <<'UNIT'
+      [Unit]
+      Description=RMS Go telemetry simulator
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      Type=simple
+      User=rms
+      Group=rms
+      EnvironmentFile=/etc/rms/simulator.env
+      ExecStart=/opt/rms/current/rms-sim
+      Restart=on-failure
+      RestartSec=5
+      NoNewPrivileges=true
+      PrivateTmp=true
+      ProtectSystem=strict
+      ProtectHome=true
+      ReadWritePaths=/var/lib/rms-sim
+      [Install]
+      WantedBy=multi-user.target
+      UNIT
+      cat > /usr/local/sbin/rms-deploy-simulator <<'DEPLOY'
+      #!/usr/bin/env bash
+      set -euo pipefail
+      release_id="$1"
+      bucket="$2"
+      api_url="$3"
+      region='@@AWS_REGION@@'
+      parameter_path='@@PARAMETER_PATH@@'
+      token=$(aws ssm get-parameter --region "$region" --name "$parameter_path/ingest/@@DEVICE_ID@@" --with-decryption --query Parameter.Value --output text)
+      release_dir="/opt/rms/releases/$release_id"
+      install -d -o rms -g rms -m 0750 "$release_dir"
+      aws s3 cp "s3://$bucket/releases/$release_id/simulator/linux/arm64/rms-sim" "$release_dir/rms-sim" --only-show-errors
+      checksum_manifest=$(mktemp /run/rms-checksums.XXXXXX)
+      trap 'rm -f "$checksum_manifest"' EXIT
+      aws s3 cp "s3://$bucket/releases/$release_id/SHA256SUMS" "$checksum_manifest" --only-show-errors
+      expected_checksum=$(awk '$2 == "simulator/linux/arm64/rms-sim" { print $1 }' "$checksum_manifest")
+      actual_checksum=$(sha256sum "$release_dir/rms-sim" | awk '{ print $1 }')
+      [ -n "$expected_checksum" ] && [ "$expected_checksum" = "$actual_checksum" ] || { echo 'Simulator binary checksum verification failed.' >&2; exit 1; }
+      chown rms:rms "$release_dir/rms-sim"
+      chmod 0750 "$release_dir/rms-sim"
+      printf 'RMS_API_URL=%s\nRMS_INGEST_TOKEN=%s\nRMS_POLL_INTERVAL=15s\nRMS_SCENARIO=normal\n' "$api_url" "$token" > /etc/rms/simulator.env
+      unset token
+      chown root:rms /etc/rms/simulator.env
+      chmod 0640 /etc/rms/simulator.env
+      ln -sfn "$release_dir" /opt/rms/current
+      systemctl daemon-reload
+      systemctl enable --now rms-simulator.service
+      systemctl restart rms-simulator.service
+      DEPLOY
+      chmod 0750 /usr/local/sbin/rms-deploy-simulator
+      logger -t rms-bootstrap-simulator 'SSM-managed simulator host is ready for a release.'
+runcmd:
+  - [bash, -lc, /usr/local/sbin/rms-bootstrap-simulator]

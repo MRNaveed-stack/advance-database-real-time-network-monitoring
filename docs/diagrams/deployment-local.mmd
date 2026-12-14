@@ -1,0 +1,30 @@
+flowchart LR
+  subgraph HOST["Windows PC — current RMS server"]
+    BROWSER["Browser\n127.0.0.1:5173"]
+    UI["React + TypeScript dashboard\nVite local server"]
+    API["Go API\n192.168.56.1:8080"]
+    DB[("MongoDB Community\nrs0 · 127.0.0.1:27017")]
+    WIN["windows-01 agent\nmetrics + host-only interface"]
+    SIM["Go simulator\nmarked simulated fleet"]
+    IMPORT["Bulk import\nC:\\rms-datasets → synthetic docs"]
+  end
+
+  subgraph UBUNTU["VirtualBox Ubuntu VM — linux-01"]
+    LINUX["rms-agent systemd service\nmetrics + interfaces\nlog collection disabled"]
+    NAT["NAT DHCP remains enabled\nnot used by RMS API traffic"]
+  end
+
+  AWS["Terraform / AWS source\nprepared, not deployed"]
+
+  BROWSER --> UI
+  UI <-->|REST + SSE| API
+  WIN -->|metrics + interface registration| API
+  SIM -->|synthetic metrics, events, logs| API
+  LINUX -->|API path uses host-only IP| API
+  API -->|queries + writes| DB
+  DB -->|Change Streams| API
+  IMPORT -->|marked demo data| DB
+  NAT -.->|separate VM egress| UBUNTU
+  AWS -.->|no live connection| HOST
+
+  %% Current Linux interface allowlist is unset; stored inventory includes NAT/older rows.

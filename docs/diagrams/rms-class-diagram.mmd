@@ -1,0 +1,299 @@
+%% UML-style source view. Go uses structs/interfaces; TS function components/modules are stereotyped, not invented classes.
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#EAF2FF","primaryTextColor":"#152536","primaryBorderColor":"#3973A8","lineColor":"#50677D","tertiaryColor":"#F4F0FB"}}}%%
+classDiagram
+    namespace backend_httpapi {
+      class Server {
+        <<struct>>
+        -Store db
+        -Evaluator evaluator
+        -auth.Service tokens
+        -Hub hub
+        -map deviceTokens
+        +New(db, evaluator, tokens, logger, hub) Handler
+        -login(request)
+        -ingestMetrics(request)
+        -stream(request)
+      }
+    }
+    namespace backend_store {
+      class Store {
+        <<interface>>
+        +Register(ctx, token, Device) error
+        +SaveMetrics(ctx, token, MetricsBatch, events) error
+        +SaveLogs(ctx, token, LogsBatch) error
+        +Dashboard(ctx) Dashboard
+        +DeviceMetrics(ctx, id, from, to, resolution) points
+        +Authenticate(ctx, email) User
+        +Close(ctx) error
+      }
+    }
+    namespace backend_db {
+      class Mongo {
+        <<struct>>
+        -mongo.Client client
+        -mongo.Database database
+        -string liveFeedCollection
+        -string metricsCollection
+        +Connect(ctx, uri, name) Mongo
+        +SaveMetrics(ctx, token, batch, events) error
+        +WatchCollection(ctx, collection, publish) error
+        +RunPipeline(ctx, name) error
+        +Close(ctx) error
+      }
+    }
+    namespace backend_jobs {
+      class PipelineRunner {
+        <<interface>>
+        +RunPipeline(ctx, name) error
+      }
+      class JobFunctions {
+        <<package functions>>
+        +RunPipelineScheduler(ctx, runner, logger)
+        +RunSilentDeviceChecker(ctx, store, interval, logger)
+      }
+    }
+    namespace backend_detect {
+      class Evaluator {
+        <<struct>>
+        -map thresholds
+        -int required
+        -map counts
+        +Evaluate(deviceID, Metrics) Event[]
+        +UpdateSettings(thresholds, required)
+        +Required() int
+      }
+    }
+    namespace backend_auth {
+      class Service {
+        <<struct>>
+        -byte[] secret
+        -Duration ttl
+        +Issue(userID, email, role, mustChange) string
+        +Parse(raw) Claims
+      }
+      class Claims {
+        <<struct>>
+        +string UserID
+        +string Email
+        +string Role
+        +bool MustChangePassword
+        +jwt.RegisteredClaims RegisteredClaims
+      }
+    }
+    namespace backend_sse {
+      class Hub {
+        <<struct>>
+        -map subscribers
+        +Subscribe(buffer) channel, cancel
+        +Publish(Event)
+      }
+      class SSEEvent["Event"] {
+        <<struct>>
+        +string ID
+        +string Type
+        +byte[] Data
+      }
+    }
+    namespace backend_models {
+      class Incident {
+        <<struct>>
+        +string IncidentID, Status, Severity
+        +string[] EventIDs, AffectedDeviceIDs
+        +string CorrelationKey
+        +TimelineItem[] Timeline
+        +time.Time FirstSeenAt, LastSeenAt
+      }
+      class TimelineItem {
+        <<struct>>
+        +string Status, Note, By
+        +time.Time At
+      }
+      class User {
+        <<struct>>
+        +string UserID, Name, Email, Role
+        -string PasswordHash
+        +bool MustChangePassword
+      }
+      class Settings {
+        <<struct>>
+        +map Thresholds
+        +int PollingIntervalSeconds, ConsecutiveBreaches
+        +RetentionPolicy RetentionPolicy
+      }
+      class DeviceLink {
+        <<struct>>
+        +string LinkID, From, To, Type
+        +bool IsSimulated
+        +time.Time CreatedAt
+      }
+    }
+    namespace shared_telemetry {
+      class Device {
+        <<struct>>
+        +string DeviceID, Name, DeviceType, SourceType
+        +string Hostname, Status
+        +GeoJSONPoint Location
+        +NetworkInterface[] Interfaces
+      }
+      class Metrics {
+        <<struct>>
+        +string DeviceID
+        +time.Time Timestamp
+        +*float64 CPUUsage, MemoryUsage, DiskUsage
+        +*float64 BandwidthIn, BandwidthOut
+        +*float64 LatencyMS, PacketLoss, Availability
+        +Values() map
+      }
+      class TelemetryEvent["Event"] {
+        <<struct>>
+        +string EventID, DeviceID, EventType
+        +float64 Observed, Threshold
+        +string Severity, IncidentID
+      }
+      class NetworkInterface {
+        <<struct>>
+        +string InterfaceID, Name, MACAddress, IPAddress
+        +string State
+        +float64 Speed
+      }
+      class LogRecord {
+        <<struct>>
+        +time.Time Timestamp
+        +string Source, Severity, Message
+        +map Fields
+      }
+      class MetricsBatch {
+        <<struct>>
+        +Device Device
+        +Metrics[] Metrics
+      }
+      class LogsBatch {
+        <<struct>>
+        +Device Device
+        +LogRecord[] Logs
+      }
+    }
+    namespace agent_collect {
+      class Collector {
+        <<interface>>
+        +Snapshot(ctx, deviceID) (Metrics, error)
+      }
+      class SystemCollector {
+        <<struct>>
+        +Duration SampleInterval
+        +string ProbeTarget
+        +string[] InterfaceCIDRs
+        -uint64 previousIn, previousOut
+        +Snapshot(ctx, deviceID) Metrics
+      }
+    }
+    namespace agent_config {
+      class AgentConfig["Config"] {
+        <<struct>>
+        +string DeviceID, Name, APIBaseURL
+        +string DeviceType, SourceType, Token
+        +Duration Interval
+        +string[] LogPaths, InterfaceCIDRs
+        +string SpoolPath, ProbeTarget
+      }
+    }
+    namespace shared_ship {
+      class Client {
+        <<struct>>
+        +string BaseURL, Token
+        +*http.Client HTTP
+        +int Attempts
+        +Duration Backoff
+        +Post(ctx, path, body) error
+      }
+    }
+    namespace agent_ship {
+      class Spool {
+        <<struct>>
+        +string Path
+        +int64 MaxBytes
+        +Enqueue(payload) error
+        +Drain(send) count, error
+      }
+    }
+    namespace agent_logs {
+      class Tailer {
+        <<struct>>
+        -map offsets
+        +ReadNew(path, source, maxLines) LogRecord[]
+      }
+    }
+    namespace simulator_scenario {
+      class Generator {
+        <<struct>>
+        -map state
+        +Sample(name, deviceID, at) Metrics, LogRecord[]
+      }
+      class ScenarioFunctions {
+        <<package functions>>
+        +Valid(name) bool
+        +Sample(name, deviceID, at) Metrics, LogRecord[]
+      }
+    }
+    namespace frontend_modules {
+      class App {
+        <<React function component>>
+        +App() JSX
+      }
+      class AuthProvider {
+        <<context provider function>>
+        +signIn(email, password)
+        +signOut()
+      }
+      class ApiModule["api object / client module"] {
+        <<TypeScript module>>
+        +login(body)
+        +dashboard()
+        +devices(skip, limit)
+        +incidents(skip, limit)
+        +updateIncident(id, body)
+        +readDashboardStream(signal, onEvent)
+      }
+      class APIError {
+        <<class>>
+        +number status
+        +constructor(message, status)
+      }
+    }
+
+    Server --> Store : injects persistence interface
+    Server --> Evaluator : evaluates thresholds
+    Server --> Service : JWT auth
+    Server --> Hub : dashboard SSE
+    Mongo ..|> Store : implements
+    Mongo ..|> PipelineRunner : implements
+    JobFunctions ..> PipelineRunner : scheduled runner
+    SystemCollector ..|> Collector : implements
+    Mongo ..> Incident : persists
+    Mongo ..> User : persists and authenticates
+    Mongo ..> Settings : reads and writes
+    Mongo ..> DeviceLink : persists topology
+    Evaluator ..> Metrics : evaluates samples
+    Evaluator ..> TelemetryEvent : emits threshold events
+    Hub o-- SSEEvent : broadcasts
+    Device o-- NetworkInterface : inventory
+    MetricsBatch o-- Device : carries identity
+    MetricsBatch o-- Metrics : carries samples
+    LogsBatch o-- Device : carries identity
+    LogsBatch o-- LogRecord : carries records
+    SystemCollector ..> Metrics : creates snapshot
+    AgentConfig ..> SystemCollector : configures
+    Client ..> MetricsBatch : sends batches
+    Client ..> LogsBatch : optional log transport
+    Spool ..> Client : retry buffer
+    Tailer ..> LogRecord : creates records
+    Generator ..> Metrics : synthetic measurements
+    Generator ..> LogRecord : optional synthetic logs
+    App --> AuthProvider : wraps routes
+    AuthProvider --> ApiModule : login and identity requests
+    ApiModule ..> APIError : reports HTTP failures
+    Incident *-- TimelineItem : embeds timeline
+    class Error {
+      <<built-in JavaScript>>
+    }
+    APIError --|> Error : extends

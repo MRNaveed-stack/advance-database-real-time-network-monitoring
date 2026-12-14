@@ -1,0 +1,54 @@
+%% Current local RMS architecture from docs/ARCHITECTURE.md and runtime source.
+%% Solid elements are implemented. Dashed elements are optional, inactive or prepared but not deployed.
+%% API runs HTTP on the host-only subnet; MongoDB binds localhost. No TLS or cloud path is active.
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#EAF2FF","primaryTextColor":"#152536","primaryBorderColor":"#3973A8","lineColor":"#50677D","tertiaryColor":"#EAF7F1"}}}%%
+flowchart LR
+  subgraph USER["Operator browser"]
+    BROWSER["Browser · React dashboard UI"]
+  end
+  subgraph HOST["Windows host · current local deployment"]
+    VITE["Vite dev server · 127.0.0.1:5173<br/>serves frontend and proxies /api"]
+    API["Go chi HTTP API · 192.168.56.1:8080<br/>REST /api/v1 · device token ingestion · JWT auth"]
+    EVAL["Threshold evaluator + incident correlation<br/>metrics → events → incidents → dashboard alert records"]
+    JOBS["Background jobs<br/>silent-device checks · hourly/daily rollups · incident archive"]
+    WATCH["Mongo Change Stream watchers<br/>SSE hub publishes dashboard updates"]
+    MONGO["MongoDB Community · rs0 single member<br/>authenticated via Go Mongo driver · 127.0.0.1:27017 · database rms"]
+    WINAGENT["RMS agent · windows-01<br/>CPU/memory/disk + interface counters<br/>log collection disabled"]
+    SIM["Go RMS simulator<br/>marked synthetic devices, telemetry and scenarios"]
+    IMPORT["Bulk demo import scripts<br/>marked fixtures and isolated demo collections"]
+  end
+  subgraph VM["Ubuntu VM · linux-01 · 192.168.56.10"]
+    LINUX["RMS Linux agent<br/>gopsutil OS metrics + Go interface counters<br/>optional TCP probe and log tailer"]
+    VMHOST["Linux host OS counters and interfaces"]
+  end
+  subgraph PREPARED["Prepared but not deployed"]
+    AWS["Terraform / AWS deployment source<br/>no live cloud endpoint"]
+  end
+  BROWSER -->|"assets and app shell"| VITE
+  BROWSER -->|"login then REST JSON + SSE with Bearer JWT"| VITE
+  VITE -->|"/api proxy · plain HTTP"| API
+  WINAGENT -->|"JSON registration, links and metric batches; X-Device-Token · HTTP"| API
+  LINUX -->|"JSON registration, interfaces and metric batches; X-Device-Token · HTTP host-only"| API
+  LINUX -.->|"optional TCP probe to configured API endpoint"| API
+  VMHOST -->|"local counters"| LINUX
+  SIM -->|"synthetic JSON telemetry · device token"| API
+  API -->|"accepted metric batches"| EVAL
+  API -->|"registration and REST data access"| MONGO
+  EVAL -->|"metrics + events + incidents + dashboard alert records"| MONGO
+  JOBS -->|"silence checks, rollups and archival reads/writes"| MONGO
+  MONGO -->|"Change Streams: events, incidents, devices"| WATCH
+  WATCH -->|"SSE from /api/v1/dashboard/stream"| API
+  IMPORT -.->|"optional direct fixture import"| MONGO
+  AWS -.->|"source only"| HOST
+  classDef frontend fill:#FFF4E5,stroke:#BD7A1D,color:#152536,stroke-width:1.5px;
+  classDef backend fill:#EAF2FF,stroke:#3973A8,color:#152536,stroke-width:1.5px;
+  classDef data fill:#E8F1FB,stroke:#3973A8,color:#152536,stroke-width:1.5px;
+  classDef agent fill:#EAF7F1,stroke:#36856A,color:#152536,stroke-width:1.5px;
+  classDef demo fill:#FFF1E8,stroke:#C76B37,color:#152536,stroke-width:1.5px;
+  classDef planned fill:#F1F3F5,stroke:#8A929C,color:#4B5563,stroke-dasharray: 5 4;
+  class BROWSER,VITE frontend;
+  class API,EVAL,JOBS,WATCH backend;
+  class MONGO data;
+  class WINAGENT,LINUX,VMHOST agent;
+  class SIM,IMPORT demo;
+  class AWS planned;

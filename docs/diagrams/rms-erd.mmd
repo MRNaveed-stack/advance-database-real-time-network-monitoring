@@ -1,0 +1,265 @@
+%% RMS ERD based on mongo/init scripts, validators/indexes and Go persistence code.
+%% No SQL migrations were found. MongoDB does not enforce foreign keys; named references below are logical only.
+%% PK is default _id for regular collections. Time-series metrics collections have no declared domain PK.
+%%{init: {"theme":"base","themeVariables":{"primaryColor":"#E8F1FB","primaryTextColor":"#152536","primaryBorderColor":"#3973A8","lineColor":"#50677D","tertiaryColor":"#F3EFFB"}}}%%
+erDiagram
+    DEVICES {
+        objectId _id PK
+        string deviceId UK
+        string name
+        string deviceType
+        string sourceType
+        string hostname
+        string ipAddress
+        object location_GeoJSON
+        string locationLabel
+        array tags
+        string ingestTokenHash
+        date createdAt
+        date lastSeenAt
+        string status
+        int schemaVersion
+    }
+    INTERFACES {
+        objectId _id PK
+        string interfaceId UK
+        string deviceId
+        string deviceName
+        string name
+        string macAddress
+        string ipAddress
+        string state
+        number speed
+        date updatedAt
+        int schemaVersion
+    }
+    METRICS {
+        date timestamp
+        string metadata_deviceId
+        string metadata_sourceType
+        string metadata_metricGroup
+        number cpuUsage
+        number memoryUsage
+        number diskUsage
+        number bandwidthIn
+        number bandwidthOut
+        number latencyMs
+        number packetLossPct
+        number availability
+        int schemaVersion
+    }
+    LOGS {
+        objectId _id PK
+        date timestamp
+        string deviceId
+        string source
+        string severity
+        string message
+        object fields_embedded
+        int schemaVersion
+    }
+    EVENTS {
+        objectId _id PK
+        string eventId UK
+        string deviceId
+        date timestamp
+        string eventType
+        string metricName
+        number observedValue
+        number threshold
+        string message
+        string source
+        string severity
+        string incidentId_optional
+        int schemaVersion
+    }
+    INCIDENTS {
+        objectId _id PK
+        string incidentId UK
+        string title
+        string description
+        string severity
+        string status
+        array eventIds_logical_refs
+        array affectedDeviceIds_logical_refs
+        date firstSeenAt
+        date lastSeenAt
+        date resolvedAt
+        string correlationKey_partial_UK
+        string assignee_scalar
+        array timeline_embedded
+        array recentEvents_embedded
+        int schemaVersion
+    }
+    ALERTS {
+        objectId _id PK
+        string alertId
+        string incidentId
+        string channel
+        string recipient
+        string state
+        date createdAt
+        date sentAt
+        date acknowledgedAt
+        string deliveryError
+        int schemaVersion
+    }
+    DEVICE_LINKS {
+        objectId _id PK
+        string linkId UK
+        string from_to_type_unique_index UK
+        string from_deviceId
+        string to_deviceId
+        string type
+        boolean isSimulated
+        string simulationSource
+        date createdAt
+        int schemaVersion
+    }
+    SERVICES {
+        objectId _id PK
+        string serviceId UK
+        string name
+        string deviceId_schema_ref
+        string checkType
+        string target
+        string expectedState
+        string currentState
+        date lastCheckedAt
+        int schemaVersion
+    }
+    USERS {
+        objectId _id PK
+        string userId
+        string name
+        string email UK
+        string passwordHash
+        string role
+        date createdAt
+        date lastLoginAt
+        boolean forcePasswordChange
+        boolean active_optional
+        int schemaVersion
+    }
+    SETTINGS {
+        objectId _id PK
+        string settingKey UK
+        object thresholds_embedded
+        int pollingIntervalSeconds
+        int consecutiveBreaches
+        object retentionPolicy_embedded
+        date updatedAt
+        string updatedBy
+        int schemaVersion
+    }
+    METRICS_ROLLUP_1H {
+        objectId _id PK
+        string deviceId
+        date timestamp
+        number sampleCount
+        number cpuAvg_min_max
+        number memoryAvg_min_max
+        number diskAvg
+        number bandwidthInAvg
+        number bandwidthOutAvg
+        number latencyAvg_max
+        number packetLossAvg
+        number availabilityAvg
+        date firstSample
+        date lastSample
+        array sourceTypes
+        int schemaVersion
+    }
+    METRICS_ROLLUP_1D {
+        objectId _id PK
+        string deviceId
+        date timestamp
+        number sampleCount
+        number cpuAvg_min_max
+        number memoryAvg_min_max
+        number diskAvg
+        number bandwidthInAvg
+        number bandwidthOutAvg
+        number latencyAvg_max
+        number packetLossAvg
+        number availabilityAvg
+        date firstSample
+        date lastSample
+        array sourceTypes
+        int schemaVersion
+    }
+    LIVE_FEED {
+        objectId _id PK
+        string eventId
+        string deviceId
+        date timestamp
+        string eventType
+        string metricName
+        number observedValue
+        number threshold
+        string severity
+        string message
+        string source
+        string incidentId_optional
+        int schemaVersion
+    }
+    STREAM_STATE {
+        objectId _id PK
+        string streamName UK
+        object resumeToken
+        date updatedAt
+        int schemaVersion
+    }
+    METRICS_OVERFLOW {
+        objectId _id PK
+        date timestamp
+        object metadata
+        object payload
+        int schemaVersion
+    }
+    INCIDENTS_ARCHIVE {
+        objectId _id PK
+        string incidentId UK
+        string status_resolved
+        date archivedAt
+        int schemaVersion
+        object copiedIncidentFields
+    }
+    METRICS_BULK_DEMO {
+        date timestamp
+        string metadata_deviceId
+        string metadata_sourceType
+        string metadata_metricGroup
+        string metadata_demoSeed
+        boolean metadata_synthetic
+        number cpuUsage_memoryUsage_diskUsage
+        number bandwidthIn_bandwidthOut_latencyMs
+        number packetLossPct_availability
+        int schemaVersion
+    }
+    METRICS_QUERY_DEMO {
+        objectId _id PK
+        date timestamp
+        string metadata_deviceId
+        string metadata_demoSeed
+        boolean metadata_synthetic
+        number metric_values
+        int schemaVersion
+    }
+
+    DEVICES ||--o{ INTERFACES : "deviceId logical reference"
+    DEVICES ||--o{ METRICS : "metadata.deviceId logical reference"
+    DEVICES ||--o{ LOGS : "deviceId logical reference"
+    DEVICES ||--o{ EVENTS : "deviceId logical reference"
+    INCIDENTS o|--o{ EVENTS : "incidentId optional / eventIds[]"
+    DEVICES }o--o{ INCIDENTS : "affectedDeviceIds[] logical many-to-many"
+    INCIDENTS ||--o{ ALERTS : "incidentId logical reference"
+    DEVICES ||--o{ DEVICE_LINKS : "from endpoint reference"
+    DEVICES ||--o{ DEVICE_LINKS : "to endpoint reference"
+    DEVICES ||..o{ SERVICES : "deviceId schema-only; no active checker"
+    DEVICES ||..o{ METRICS_ROLLUP_1H : "deviceId logical reference"
+    DEVICES ||..o{ METRICS_ROLLUP_1D : "deviceId logical reference"
+    DEVICES ||..o{ METRICS_BULK_DEMO : "synthetic metadata.deviceId reference"
+    DEVICES ||..o{ METRICS_QUERY_DEMO : "demo metadata.deviceId reference"
+    METRICS_ROLLUP_1D ||..o{ METRICS_ROLLUP_1H : "daily aggregation input"
+    INCIDENTS ||..o| INCIDENTS_ARCHIVE : "derived copy after one year resolved"

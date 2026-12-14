@@ -1,0 +1,8 @@
+﻿[
+  {"$match": {"timestamp": {"$exists": true}}},
+  {"$group": {"_id": "$deviceId", "eventCount": {"$sum": 1}}},
+  {"$sort": {"eventCount": -1}},
+  {"$limit": 10},
+  {"$addFields": {"schemaVersion": {"$literal": 1}}},
+  {"$out": "demo_noisy_snapshot"}
+]

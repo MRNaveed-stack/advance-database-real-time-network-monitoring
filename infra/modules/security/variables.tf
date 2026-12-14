@@ -1,0 +1,10 @@
+variable "project_name" { type = string }
+variable "environment" { type = string }
+variable "vpc_id" { type = string }
+variable "app_subnet_cidr" { type = string }
+variable "private_subnet_cidr" { type = string }
+variable "artifacts_bucket_arn" { type = string }
+variable "backups_bucket_arn" { type = string }
+variable "parameter_path" { type = string }
+variable "secrets_kms_key_arn" { type = string }
+variable "storage_kms_key_arn" { type = string }

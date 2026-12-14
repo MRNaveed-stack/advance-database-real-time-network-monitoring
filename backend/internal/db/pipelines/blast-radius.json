@@ -1,0 +1,13 @@
+﻿[
+  {"$match": {"from": "router-01"}},
+  {"$graphLookup": {
+    "from": "device_links",
+    "startWith": "$to",
+    "connectFromField": "to",
+    "connectToField": "from",
+    "as": "downstreamEdges",
+    "maxDepth": 8,
+    "depthField": "depth"
+  }},
+  {"$project": {"_id": 0, "root": "$from", "firstHop": "$to", "downstreamEdges": 1}}
+]

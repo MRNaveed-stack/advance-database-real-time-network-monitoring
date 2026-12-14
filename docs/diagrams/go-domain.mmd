@@ -1,0 +1,59 @@
+classDiagram
+  class Device
+  class NetworkInterface
+  class GeoJSONPoint
+  class DeviceLink
+  class Metrics
+  class MetricsBatch
+  class LogRecord
+  class LogsBatch
+  class Event
+  class Incident
+  class TimelineItem
+  class User
+  class Settings
+  class Dashboard
+
+  Device : Go struct telemetry.Device
+  Device : deviceId, sourceType, status, lastSeenAt
+  Device : location and interface registration payload
+  NetworkInterface : Go struct telemetry.NetworkInterface
+  NetworkInterface : interfaceId, name, IP, state, updatedAt
+  GeoJSONPoint : Go struct telemetry.GeoJSONPoint
+  GeoJSONPoint : GeoJSON type + longitude/latitude
+  DeviceLink : Go struct telemetry.DeviceLink
+  DeviceLink : from, to, type, simulated markers
+  Metrics : Go struct telemetry.Metrics
+  Metrics : timestamp, CPU, memory, disk, bandwidth
+  Metrics : latency, packetLoss, availability
+  MetricsBatch : Go struct telemetry.MetricsBatch
+  LogRecord : Go struct telemetry.LogRecord
+  LogsBatch : Go struct telemetry.LogsBatch
+  Event : Go struct telemetry.Event
+  Event : deviceId, incidentId, metric, severity
+  Incident : Go struct models.Incident
+  Incident : eventIds[], affectedDeviceIds[]
+  Incident : timeline[] embedded
+  TimelineItem : Go struct models.TimelineItem
+  User : Go struct models.User
+  User : role + passwordHash (not JSON output)
+  Settings : Go struct models.Settings
+  Settings : thresholds, poll interval, retention
+  Dashboard : Go struct models.Dashboard
+  Dashboard : status counts + recent events
+
+  Device *-- GeoJSONPoint : optional embedded value
+  Device *-- NetworkInterface : registration payload only
+  Device ..> DeviceLink : request links only
+  MetricsBatch *-- Device : embedded request body
+  MetricsBatch *-- Metrics : batch points
+  LogsBatch *-- Device : embedded request body
+  LogsBatch *-- LogRecord : batch records
+  Event --> Device : deviceId reference
+  Event --> Incident : nullable incidentId
+  Incident --> Event : eventIds references
+  Incident --> Device : affectedDeviceIds references
+  Incident *-- TimelineItem : embedded history
+
+  note for Device "Interfaces and Links use bson:'-' and persist in separate collections."
+  note for Incident "Go types live in shared/telemetry and backend/internal/models."

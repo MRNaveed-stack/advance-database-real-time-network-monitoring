@@ -1,0 +1,6 @@
+﻿[
+  {"$match": {"$expr": {"$and": [{"$eq": ["$status", "resolved"]}, {"$lt": ["$resolvedAt", {"$dateSubtract": {"startDate": "$$NOW", "unit": "year", "amount": 1}}]}]}}},
+  {"$addFields": {"archivedAt": "$$NOW", "schemaVersion": {"$ifNull": ["$schemaVersion", 1]}}},
+  {"$merge": {"into": "incidents_archive", "on": "incidentId", "whenMatched": "merge", "whenNotMatched": "insert"}}
+]
+

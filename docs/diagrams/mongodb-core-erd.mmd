@@ -1,0 +1,86 @@
+erDiagram
+  DEVICES {
+    string deviceId PK
+    string name
+    string deviceType
+    string sourceType
+    string hostname
+    string ipAddress
+    string status
+    object location
+    array tags
+    date lastSeenAt
+  }
+  INTERFACES {
+    string interfaceId PK
+    string deviceId FK
+    string deviceName
+    string name
+    string macAddress
+    string ipAddress
+    string state
+    number speed
+    date updatedAt
+  }
+  METRICS {
+    date timestamp
+    object metadata
+    number cpuUsage
+    number memoryUsage
+    number diskUsage
+    number bandwidthIn
+    number bandwidthOut
+    number latencyMs
+    number packetLossPct
+    number availability
+  }
+  LOGS {
+    date timestamp
+    string deviceId FK
+    string source
+    string severity
+    string message
+    object fields
+  }
+  EVENTS {
+    string eventId PK
+    string deviceId FK
+    string incidentId FK
+    date timestamp
+    string eventType
+    string metricName
+    number observedValue
+    number threshold
+    string severity
+  }
+  INCIDENTS {
+    string incidentId PK
+    string title
+    array eventIds FK
+    array affectedDeviceIds FK
+    string status
+    string severity
+    string correlationKey
+    array timeline
+    array recentEvents
+  }
+  ALERTS {
+    string alertId PK
+    string incidentId FK
+    string channel
+    string state
+    date createdAt
+  }
+
+  DEVICES ||--o{ INTERFACES : deviceId
+  DEVICES ||--o{ METRICS : metadata_deviceId
+  DEVICES ||--o{ LOGS : deviceId
+  DEVICES ||--o{ EVENTS : deviceId
+  EVENTS }o--o| INCIDENTS : nullable_incidentId
+  INCIDENTS }o--o{ EVENTS : eventIds
+  INCIDENTS }o--o{ DEVICES : affectedDeviceIds
+  INCIDENTS ||--o{ ALERTS : incidentId
+
+  %% metrics.metadata embeds sourceType and metricGroup; metadata.deviceId is a reference value.
+  %% Device location, log fields, incident timeline and optional recentEvents are embedded.
+  %% MongoDB does not enforce ID references as foreign keys.

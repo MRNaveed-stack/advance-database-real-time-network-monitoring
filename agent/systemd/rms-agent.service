@@ -1,0 +1,28 @@
+[Unit]
+Description=RMS telemetry agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=rmsagent
+Group=rmsagent
+EnvironmentFile=/etc/rms-agent/runtime.env
+ExecStart=/usr/local/bin/rms-agent
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/rms-agent
+ReadOnlyPaths=/var/log/syslog /var/log/auth.log
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

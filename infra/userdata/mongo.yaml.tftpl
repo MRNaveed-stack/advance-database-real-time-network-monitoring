@@ -1,0 +1,195 @@
+#cloud-config
+write_files:
+  - path: /usr/local/sbin/rms-bootstrap-mongo
+    owner: root:root
+    permissions: '0750'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      REGION='@@AWS_REGION@@'
+      PARAMETER_PATH='@@PARAMETER_PATH@@'
+      VOLUME_SERIAL='vol@@VOLUME_ID@@'
+      BACKUPS_BUCKET='@@BACKUPS_BUCKET@@'
+      STORAGE_KMS_KEY_ARN='@@STORAGE_KMS_KEY_ARN@@'
+      log() { logger -t rms-bootstrap-mongo -- "$1"; }
+      retry() {
+        local attempt result
+        for attempt in $(seq 1 18); do
+          if result=$("$@" 2>/dev/null); then printf '%s' "$result"; return 0; fi
+          sleep 10
+        done
+        log 'A required external service did not become available after retries.'
+        return 1
+      }
+      fetch_secret() {
+        retry aws ssm get-parameter --region "$REGION" --name "$PARAMETER_PATH/$1" --with-decryption --query Parameter.Value --output text
+      }
+      for attempt in $(seq 1 8); do
+        if apt-get update -o Acquire::Retries=5; then break; fi
+        [ "$attempt" -lt 8 ] || { log 'Ubuntu package index failed after retries.'; exit 1; }
+        sleep 15
+      done
+      apt-get -o Acquire::Retries=5 install -y awscli ca-certificates curl gnupg jq apache2-utils unzip
+      token=$(curl --retry 5 --retry-all-errors -fsS -X PUT 'http://169.254.169.254/latest/api/token' -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600')
+      private_ip=$(curl --retry 5 --retry-all-errors -fsS -H "X-aws-ec2-metadata-token: $token" 'http://169.254.169.254/latest/meta-data/local-ipv4')
+      unset token
+      grep -qE "^[[:space:]]*$private_ip[[:space:]]+mongo-01([[:space:]]|$)" /etc/hosts || printf '%s mongo-01\n' "$private_ip" >> /etc/hosts
+      volume_device="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$VOLUME_SERIAL"
+      for attempt in $(seq 1 180); do
+        [ -b "$volume_device" ] && break
+        sleep 2
+      done
+      [ -b "$volume_device" ] || { log 'Encrypted MongoDB data volume did not appear.'; exit 1; }
+      if ! blkid "$volume_device" >/dev/null 2>&1; then mkfs.ext4 -F "$volume_device"; fi
+      volume_uuid=$(blkid -s UUID -o value "$volume_device")
+      install -d -m 0700 /var/lib/mongodb
+      grep -q "$volume_uuid" /etc/fstab || printf 'UUID=%s /var/lib/mongodb ext4 defaults,nofail 0 2\n' "$volume_uuid" >> /etc/fstab
+      mountpoint -q /var/lib/mongodb || mount /var/lib/mongodb
+      install -d -m 0700 /etc/rms /etc/mongodb
+      fetch_secret mongo/tls/ca-cert > /etc/rms/mongo-ca.pem
+      fetch_secret mongo/tls/server-cert > /etc/rms/mongo-server-cert.pem
+      fetch_secret mongo/tls/server-key > /etc/rms/mongo-server-key.pem
+      fetch_secret mongo/replica-keyfile > /etc/mongodb/keyfile
+      chmod 0600 /etc/rms/mongo-server-key.pem /etc/mongodb/keyfile
+      cat /etc/rms/mongo-server-key.pem /etc/rms/mongo-server-cert.pem > /etc/rms/mongo-server.pem
+      chmod 0600 /etc/rms/mongo-server.pem
+      chown mongodb:mongodb /etc/rms/mongo-server.pem
+      curl --retry 5 --retry-all-errors -fsSL https://pgp.mongodb.com/server-8.0.asc | gpg --dearmor -o /usr/share/keyrings/mongodb-server-8.0.gpg
+      printf 'deb [ arch=arm64 signed-by=/usr/share/keyrings/mongodb-server-8.0.gpg ] https://repo.mongodb.org/apt/ubuntu noble/mongodb-org/8.0 multiverse\n' > /etc/apt/sources.list.d/mongodb-org-8.0.list
+      for attempt in $(seq 1 8); do
+        if apt-get update -o Acquire::Retries=5; then break; fi
+        [ "$attempt" -lt 8 ] || { log 'MongoDB package index failed after retries.'; exit 1; }
+        sleep 15
+      done
+      systemctl mask mongod.service >/dev/null 2>&1 || true
+      apt-get -o Acquire::Retries=5 install -y mongodb-org
+      systemctl stop mongod.service >/dev/null 2>&1 || true
+      systemctl unmask mongod.service >/dev/null 2>&1 || true
+      chown mongodb:mongodb /etc/mongodb/keyfile
+      chown mongodb:mongodb /var/lib/mongodb
+      chown root:mongodb /etc/rms
+      chmod 0750 /etc/rms
+      chown mongodb:mongodb /etc/mongodb
+      chmod 0700 /etc/mongodb
+      cat > /etc/mongod.conf <<EOF
+      storage:
+        dbPath: /var/lib/mongodb
+      systemLog:
+        destination: file
+        logAppend: true
+        path: /var/log/mongodb/mongod.log
+      net:
+        port: 27017
+        bindIp: 127.0.0.1,$private_ip
+        tls:
+          mode: requireTLS
+          certificateKeyFile: /etc/rms/mongo-server.pem
+          CAFile: /etc/rms/mongo-ca.pem
+      security:
+        authorization: enabled
+        keyFile: /etc/mongodb/keyfile
+      replication:
+        replSetName: rs0
+      processManagement:
+        timeZoneInfo: /usr/share/zoneinfo
+      EOF
+      chown mongodb:mongodb /etc/mongod.conf
+      chmod 0640 /etc/mongod.conf
+      systemctl daemon-reload
+      systemctl enable --now mongod
+      for attempt in $(seq 1 60); do
+        if mongosh 'mongodb://127.0.0.1:27017/admin?directConnection=true&tls=true&tlsCAFile=/etc/rms/mongo-ca.pem' --tlsAllowInvalidHostnames --quiet --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+        sleep 5
+      done
+      mongo_root_password=$(fetch_secret mongo/admin-password)
+      export RMS_MONGO_ROOT_USER='rmsRoot' RMS_MONGO_ROOT_PASSWORD="$mongo_root_password"
+      unset mongo_root_password
+      mongosh 'mongodb://127.0.0.1:27017/admin?directConnection=true&tls=true&tlsCAFile=/etc/rms/mongo-ca.pem' --tlsAllowInvalidHostnames --quiet --eval '
+        const admin = db.getSiblingDB("admin");
+        const rootUser = process.env.RMS_MONGO_ROOT_USER;
+        const rootPassword = process.env.RMS_MONGO_ROOT_PASSWORD;
+        if (!admin.getUser(rootUser)) admin.createUser({user: rootUser, pwd: rootPassword, roles: [{role:"root",db:"admin"}]});
+        const auth = admin.auth(rootUser, rootPassword);
+        if (auth.ok !== 1) throw new Error("MongoDB root authentication failed");
+        try { rs.status(); } catch (_) { rs.initiate({_id:"rs0",members:[{_id:0,host:"mongo-01:27017"}]}); }
+      '
+      replica_ready=false
+      for attempt in $(seq 1 60); do
+        if mongosh 'mongodb://mongo-01:27017/admin?replicaSet=rs0&tls=true&tlsCAFile=/etc/rms/mongo-ca.pem' --quiet --eval 'if (db.getSiblingDB("admin").auth(process.env.RMS_MONGO_ROOT_USER,process.env.RMS_MONGO_ROOT_PASSWORD).ok !== 1) quit(2); quit(db.hello().isWritablePrimary ? 0 : 3)' >/dev/null 2>&1; then replica_ready=true; break; fi
+        sleep 5
+      done
+      [ "$replica_ready" = true ] || { log 'rs0 did not elect its single member as primary after retries.'; exit 1; }
+      cat > /usr/local/sbin/rms-mongo-backup <<'BACKUP'
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export AWS_DEFAULT_REGION='@@AWS_REGION@@'
+      parameter_path='@@PARAMETER_PATH@@'
+      bucket='@@BACKUPS_BUCKET@@'
+      kms_key='@@STORAGE_KMS_KEY_ARN@@'
+      pass=$(aws ssm get-parameter --name "$parameter_path/mongo/backup-password" --with-decryption --query Parameter.Value --output text)
+      config=$(mktemp /run/rms-mongodump.XXXXXX.yml)
+      archive=$(mktemp /var/tmp/rms-mongo-XXXXXX.archive.gz)
+      trap 'rm -f "$config" "$archive"; unset pass' EXIT
+      chmod 0600 "$config" "$archive"
+      printf 'uri: "mongodb://rmsBackup:%s@mongo-01:27017/admin?authSource=admin&replicaSet=rs0&tls=true&tlsCAFile=/etc/rms/mongo-ca.pem"\n' "$pass" > "$config"
+      unset pass
+      mongodump --config "$config" --archive="$archive" --gzip
+      stamp=$(date -u +%Y%m%dT%H%M%SZ)
+      aws s3 cp "$archive" "s3://$bucket/nightly/rms-$stamp.archive.gz" --sse aws:kms --sse-kms-key-id "$kms_key" --only-show-errors
+      BACKUP
+      chmod 0750 /usr/local/sbin/rms-mongo-backup
+      cat > /etc/systemd/system/rms-mongo-backup.service <<'UNIT'
+      [Unit]
+      Description=Encrypted nightly MongoDB backup to S3
+      After=network-online.target mongod.service
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/rms-mongo-backup
+      UNIT
+      cat > /etc/systemd/system/rms-mongo-backup.timer <<'UNIT'
+      [Unit]
+      Description=Nightly MongoDB backup
+      [Timer]
+      OnCalendar=*-*-* 02:20:00 UTC
+      Persistent=true
+      [Install]
+      WantedBy=timers.target
+      UNIT
+      systemctl daemon-reload
+      systemctl enable --now rms-mongo-backup.timer
+      cat > /usr/local/sbin/rms-deploy-mongo <<'DEPLOY'
+      #!/usr/bin/env bash
+      set -euo pipefail
+      release_id="$1"
+      bucket="$2"
+      export AWS_DEFAULT_REGION='@@AWS_REGION@@'
+      parameter_path='@@PARAMETER_PATH@@'
+      fetch_secret() { aws ssm get-parameter --name "$parameter_path/$1" --with-decryption --query Parameter.Value --output text; }
+      work_dir="/opt/rms/mongo-init/$release_id"
+      install -d -m 0700 "$work_dir"
+      aws s3 cp "s3://$bucket/releases/$release_id/mongo/mongo-init.zip" /run/rms-mongo-init.zip --only-show-errors
+      unzip -oq /run/rms-mongo-init.zip -d "$work_dir"
+      rm -f /run/rms-mongo-init.zip
+      export RMS_MONGO_ROOT_USER='rmsRoot'
+      export RMS_MONGO_ROOT_PASSWORD="$(fetch_secret mongo/admin-password)"
+      export RMS_MONGO_APP_PASSWORD="$(fetch_secret mongo/app-password)"
+      export RMS_MONGO_BACKUP_PASSWORD="$(fetch_secret mongo/backup-password)"
+      export RMS_MONGO_READONLY_PASSWORD="$(fetch_secret mongo/readonly-password)"
+      export RMS_ADMIN_EMAIL="$(fetch_secret users/seed-admin-email 2>/dev/null || true)"
+      if [ -n "$RMS_ADMIN_EMAIL" ]; then
+        seed_password=$(fetch_secret users/seed-admin-password)
+        export RMS_ADMIN_PASSWORD_HASH="$(printf '%s\n' "$seed_password" | htpasswd -n -i -B -C 12 rmsadmin | cut -d: -f2)"
+        unset seed_password
+      fi
+      mongo_uri='mongodb://mongo-01:27017/rms?replicaSet=rs0&tls=true&tlsCAFile=/etc/rms/mongo-ca.pem&authSource=admin'
+      cd "$work_dir"
+      for script in 00-create-collections.js 01-indexes.js 02-bootstrap-root.js 03-roles-users.js 04-seed.js 05-apply-retention.js; do
+        mongosh "$mongo_uri" --quiet --eval 'if (db.getSiblingDB("admin").auth(process.env.RMS_MONGO_ROOT_USER,process.env.RMS_MONGO_ROOT_PASSWORD).ok !== 1) throw new Error("MongoDB authentication failed")' --file "$work_dir/mongo/init/$script"
+      done
+      unset RMS_MONGO_ROOT_PASSWORD RMS_MONGO_APP_PASSWORD RMS_MONGO_BACKUP_PASSWORD RMS_MONGO_READONLY_PASSWORD RMS_ADMIN_PASSWORD_HASH
+      DEPLOY
+      chmod 0750 /usr/local/sbin/rms-deploy-mongo
+      log 'MongoDB service, authenticated rs0, encrypted data disk, and nightly backup timer are ready.'
+runcmd:
+  - [bash, -lc, /usr/local/sbin/rms-bootstrap-mongo]

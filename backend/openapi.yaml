@@ -1,0 +1,682 @@
+openapi: 3.0.3
+info:
+  title: RMS API
+  version: 1.0.0
+servers:
+  - url: /api/v1
+paths:
+  /auth/login:
+    post:
+      summary: Exchange user credentials for a short-lived bearer token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Access token issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+        '401': { description: Invalid credentials }
+  /auth/me:
+    get:
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Current authenticated identity
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Identity' }
+  /auth/change-password:
+    post:
+      summary: Change the authenticated user's password
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangePasswordRequest' }
+      responses:
+        '200':
+          description: Password changed and new bearer token issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenResponse' }
+        '400': { description: Password does not meet policy }
+        '401': { description: Current password is invalid }
+  /devices/register:
+    post:
+      summary: Register or refresh a device heartbeat
+      security: [{ DeviceToken: [] }]
+      responses:
+        '204': { description: Registered }
+  /ingest/metrics:
+    post:
+      summary: Ingest a bounded metrics batch and create correlated incidents
+      security: [{ DeviceToken: [] }]
+      responses:
+        '202': { description: Accepted }
+        '400': { description: Invalid payload }
+        '401': { description: Invalid device token }
+  /ingest/logs:
+    post:
+      summary: Ingest a bounded log batch
+      security: [{ DeviceToken: [] }]
+      responses:
+        '202': { description: Accepted }
+  /dashboard/summary:
+    get:
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Device and incident counters with recent events
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DashboardSummary' }
+  /dashboard/stream:
+    get:
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Server-Sent Events stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+  /devices:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: query, name: skip, schema: { type: integer, minimum: 0 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: Paginated devices
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DevicePage' }
+    post:
+      summary: Create a device with optional GeoJSON location
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Device' }
+      responses:
+        '201': { description: Device created, content: { application/json: { schema: { $ref: '#/components/schemas/Device' } } } }
+        '403': { description: Administrator role required }
+  /devices/geo:
+    get:
+      summary: Find located devices near a point or inside a bounding box
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: query, name: near, schema: { type: string, example: '72.8777,19.0760' } }
+        - { in: query, name: maxDistanceMeters, schema: { type: number, minimum: 1, maximum: 200000 } }
+        - { in: query, name: bbox, schema: { type: string, example: '67,6,98,37' } }
+      responses:
+        '200': { description: Geospatial device results, content: { application/json: { schema: { $ref: '#/components/schemas/GeoDevicePage' } } } }
+  /devices/{deviceID}:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: deviceID, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Device detail, content: { application/json: { schema: { $ref: '#/components/schemas/Device' } } } }
+        '404': { description: Device not found }
+    patch:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: deviceID, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceUpdate' }
+      responses:
+        '200': { description: Device updated, content: { application/json: { schema: { $ref: '#/components/schemas/Device' } } } }
+  /devices/{deviceID}/metrics:
+    get:
+      summary: Read raw or time-series rollup metrics for a device
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: path, name: deviceID, required: true, schema: { type: string } }
+        - { in: query, name: from, required: true, schema: { type: string, format: date-time } }
+        - { in: query, name: to, required: true, schema: { type: string, format: date-time } }
+        - { in: query, name: resolution, schema: { type: string, enum: [auto, raw, 1h, 1d], default: auto } }
+      responses:
+        '200': { description: Metric points at selected resolution, content: { application/json: { schema: { $ref: '#/components/schemas/MetricSeries' } } } }
+  /devices/{deviceID}/interfaces:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: deviceID, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Device interface inventory, content: { application/json: { schema: { $ref: '#/components/schemas/InterfacePage' } } } }
+  /devices/{deviceID}/logs:
+    get:
+      summary: Search a device's logs with MongoDB text search
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: path, name: deviceID, required: true, schema: { type: string } }
+        - { in: query, name: q, schema: { type: string, maxLength: 256 } }
+        - { in: query, name: from, schema: { type: string, format: date-time } }
+        - { in: query, name: to, schema: { type: string, format: date-time } }
+        - { in: query, name: skip, schema: { type: integer, minimum: 0 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: Matching log page, content: { application/json: { schema: { $ref: '#/components/schemas/LogPage' } } } }
+  /devices/{deviceID}/events:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: deviceID, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Device events, content: { application/json: { schema: { $ref: '#/components/schemas/EventPage' } } } }
+  /devices/{deviceID}/incidents:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: deviceID, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Device incidents, content: { application/json: { schema: { $ref: '#/components/schemas/IncidentPage' } } } }
+  /devices/{deviceID}/blast-radius:
+    get:
+      summary: Traverse downstream device dependencies using graphLookup
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: deviceID, required: true, schema: { type: string } }]
+      responses:
+        '200': { description: Affected devices and traversed links, content: { application/json: { schema: { $ref: '#/components/schemas/BlastRadius' } } } }
+  /device-links/register:
+    post:
+      summary: Register simulator dependency links
+      security: [{ DeviceToken: [] }]
+      responses: { '204': { description: Links registered } }
+  /device-links:
+    get:
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200': { description: Device dependency links, content: { application/json: { schema: { $ref: '#/components/schemas/DeviceLinkPage' } } } }
+    post:
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceLinkInput' }
+      responses:
+        '201': { description: Link created, content: { application/json: { schema: { $ref: '#/components/schemas/DeviceLink' } } } }
+  /device-links/{linkID}:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: linkID, required: true, schema: { type: string } }]
+      responses: { '200': { description: Link detail, content: { application/json: { schema: { $ref: '#/components/schemas/DeviceLink' } } } } }
+    patch:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: linkID, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceLinkUpdate' }
+      responses: { '200': { description: Link updated, content: { application/json: { schema: { $ref: '#/components/schemas/DeviceLink' } } } } }
+    delete:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: linkID, required: true, schema: { type: string } }]
+      responses: { '204': { description: Link deleted } }
+  /settings:
+    get:
+      security: [{ BearerAuth: [] }]
+      responses: { '200': { description: Global runtime settings, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } }
+    post:
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsInput' }
+      responses: { '201': { description: Settings created, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } }
+    put:
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SettingsInput' }
+      responses: { '200': { description: Settings updated, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } } }
+    delete:
+      security: [{ BearerAuth: [] }]
+      responses: { '204': { description: Settings reset to defaults } }
+  /users:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: query, name: skip, schema: { type: integer, minimum: 0 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses: { '200': { description: User page, content: { application/json: { schema: { $ref: '#/components/schemas/UserPage' } } } } }
+    post:
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreate' }
+      responses: { '201': { description: User created, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } } }
+  /users/{userID}:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: userID, required: true, schema: { type: string } }]
+      responses: { '200': { description: User detail, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } } }
+    patch:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: userID, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserUpdate' }
+      responses: { '200': { description: User updated, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } } }
+    delete:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: userID, required: true, schema: { type: string } }]
+      responses: { '204': { description: User deleted } }
+  /admin/query-performance:
+    get:
+      summary: Compare executionStats with a named index and natural scan for key queries
+      security: [{ BearerAuth: [] }]
+      responses: { '200': { description: Execution statistics summaries, content: { application/json: { schema: { $ref: '#/components/schemas/QueryPerformancePage' } } } } }
+  /demo/cascade-failure:
+    post:
+      summary: Run the isolated simulated cascade-failure scenario
+      description: Administrator-only; writes samples only to the three rms-demo-v1 devices.
+      security: [{ BearerAuth: [] }]
+      responses:
+        '202': { description: Simulated metrics and correlated threshold events accepted }
+        '403': { description: Administrator access required }
+        '409': { description: Isolated demo records are not seeded or thresholds cannot breach }
+  /incidents:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { in: query, name: skip, schema: { type: integer, minimum: 0 } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200':
+          description: Paginated incidents
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IncidentPage' }
+  /incidents/{incidentID}:
+    get:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: incidentID, required: true, schema: { type: string } }]
+      responses:
+        '200':
+          description: Incident detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+    patch:
+      security: [{ BearerAuth: [] }]
+      parameters: [{ in: path, name: incidentID, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IncidentUpdate' }
+      responses:
+        '200':
+          description: Incident updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    DeviceToken:
+      type: apiKey
+      in: header
+      name: X-Device-Token
+  schemas:
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, format: password }
+    LoginResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, example: Bearer }
+        expiresIn: { type: integer }
+        user: { $ref: '#/components/schemas/User' }
+    TokenResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string }
+        expiresIn: { type: integer }
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string, format: password }
+        newPassword: { type: string, format: password, minLength: 12, maxLength: 72 }
+    User:
+      type: object
+      required: [userId, email, name, role, mustChangePassword]
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { type: string, enum: [admin, operator, viewer] }
+        mustChangePassword: { type: boolean }
+        active: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        lastLoginAt: { type: string, format: date-time, nullable: true }
+    Identity:
+      type: object
+      required: [userId, email, role]
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [admin, operator, viewer] }
+    Device:
+      type: object
+      required: [deviceId, name, deviceType, sourceType, schemaVersion]
+      properties:
+        deviceId: { type: string }
+        name: { type: string }
+        deviceType: { type: string }
+        sourceType: { type: string, enum: [simulated, vm] }
+        hostname: { type: string }
+        tags: { type: array, items: { type: string } }
+        locationLabel: { type: string, maxLength: 200, description: User-entered label for the saved physical location; no geocoding is performed. }
+        createdAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        status: { type: string, enum: [up, degraded, down, unknown] }
+        schemaVersion: { type: integer }
+        location: { $ref: '#/components/schemas/GeoJSONPoint' }
+    GeoJSONPoint:
+      type: object
+      required: [type, coordinates]
+      properties:
+        type: { type: string, enum: [Point] }
+        coordinates:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items: { type: number }
+    DeviceUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        hostname: { type: string }
+        tags: { type: array, items: { type: string } }
+        location: { $ref: '#/components/schemas/GeoJSONPoint' }
+        locationLabel: { type: string, maxLength: 200, description: Optional user-entered location label; no geocoding is performed. }
+    GeoDevicePage:
+      type: object
+      required: [items, mode]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Device' } }
+        mode: { type: string, enum: [near, within] }
+    MetricPoint:
+      type: object
+      required: [deviceId, timestamp, schemaVersion]
+      properties:
+        deviceId: { type: string }
+        timestamp: { type: string, format: date-time }
+        cpuUsage: { type: number }
+        memoryUsage: { type: number }
+        diskUsage: { type: number }
+        bandwidthIn: { type: number }
+        bandwidthOut: { type: number }
+        latencyMs: { type: number }
+        packetLossPct: { type: number }
+        availability: { type: number }
+        sampleCount: { type: integer, format: int64 }
+        schemaVersion: { type: integer }
+    MetricSeries:
+      type: object
+      required: [deviceId, resolution, items]
+      properties:
+        deviceId: { type: string }
+        resolution: { type: string, enum: [raw, 1h, 1d] }
+        items: { type: array, items: { $ref: '#/components/schemas/MetricPoint' } }
+    DeviceInterface:
+      type: object
+      required: [interfaceId, deviceId, name, state, updatedAt, schemaVersion]
+      properties:
+        interfaceId: { type: string }
+        deviceId: { type: string }
+        deviceName: { type: string }
+        name: { type: string }
+        macAddress: { type: string }
+        ipAddress: { type: string }
+        state: { type: string }
+        speed: { type: number }
+        updatedAt: { type: string, format: date-time }
+        schemaVersion: { type: integer }
+    InterfacePage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DeviceInterface' } }
+        total: { type: integer }
+    LogEntry:
+      type: object
+      required: [timestamp, deviceId, source, severity, message]
+      properties:
+        timestamp: { type: string, format: date-time }
+        deviceId: { type: string }
+        source: { type: string }
+        severity: { type: string }
+        message: { type: string }
+        fields: { type: object, additionalProperties: true }
+    LogPage:
+      type: object
+      required: [items, total, skip, limit]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/LogEntry' } }
+        total: { type: integer, format: int64 }
+        skip: { type: integer }
+        limit: { type: integer }
+    EventPage:
+      type: object
+      required: [items, total, skip, limit]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        total: { type: integer, format: int64 }
+        skip: { type: integer }
+        limit: { type: integer }
+    DeviceLink:
+      type: object
+      required: [linkId, from, to, type, createdAt, schemaVersion]
+      properties:
+        linkId: { type: string }
+        from: { type: string }
+        to: { type: string }
+        type: { type: string, enum: [depends_on, connects_to, routes_to, hosts] }
+        isSimulated: { type: boolean }
+        simulationSource: { type: string }
+        createdAt: { type: string, format: date-time }
+        depth: { type: integer }
+        schemaVersion: { type: integer }
+    DeviceLinkInput:
+      type: object
+      required: [from, to, type]
+      properties:
+        from: { type: string }
+        to: { type: string }
+        type: { type: string, enum: [depends_on, connects_to, routes_to, hosts] }
+    DeviceLinkUpdate:
+      type: object
+      properties:
+        to: { type: string }
+        type: { type: string, enum: [depends_on, connects_to, routes_to, hosts] }
+    DeviceLinkPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/DeviceLink' } }
+        total: { type: integer }
+    BlastRadius:
+      type: object
+      required: [deviceId, affectedDeviceIds, links]
+      properties:
+        deviceId: { type: string }
+        affectedDeviceIds: { type: array, items: { type: string } }
+        links: { type: array, items: { $ref: '#/components/schemas/DeviceLink' } }
+    RetentionPolicy:
+      type: object
+      required: [metricsDays, logsDays]
+      properties:
+        metricsDays: { type: integer, minimum: 1, maximum: 365 }
+        logsDays: { type: integer, minimum: 1, maximum: 365 }
+    Settings:
+      type: object
+      required: [settingKey, thresholds, pollingIntervalSeconds, consecutiveBreaches, retentionPolicy, updatedAt, updatedBy, schemaVersion]
+      properties:
+        settingKey: { type: string }
+        thresholds: { type: object, additionalProperties: { type: number } }
+        pollingIntervalSeconds: { type: integer, minimum: 1, maximum: 3600 }
+        consecutiveBreaches: { type: integer, minimum: 1, maximum: 20 }
+        retentionPolicy: { $ref: '#/components/schemas/RetentionPolicy' }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: string }
+        schemaVersion: { type: integer }
+    SettingsInput:
+      type: object
+      required: [thresholds, pollingIntervalSeconds, consecutiveBreaches, retentionPolicy]
+      properties:
+        thresholds: { type: object, additionalProperties: { type: number } }
+        pollingIntervalSeconds: { type: integer, minimum: 1, maximum: 3600 }
+        consecutiveBreaches: { type: integer, minimum: 1, maximum: 20 }
+        retentionPolicy: { $ref: '#/components/schemas/RetentionPolicy' }
+    UserCreate:
+      type: object
+      required: [name, email, password, role]
+      properties:
+        name: { type: string, minLength: 1 }
+        email: { type: string, format: email }
+        password: { type: string, format: password, minLength: 12, maxLength: 72 }
+        role: { type: string, enum: [admin, operator, viewer] }
+    UserUpdate:
+      type: object
+      properties:
+        name: { type: string }
+        email: { type: string, format: email }
+        password: { type: string, format: password, minLength: 12, maxLength: 72 }
+        role: { type: string, enum: [admin, operator, viewer] }
+        active: { type: boolean }
+        mustChangePassword: { type: boolean }
+    UserPage:
+      type: object
+      required: [items, total, skip, limit]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/User' } }
+        total: { type: integer, format: int64 }
+        skip: { type: integer }
+        limit: { type: integer }
+    QueryPlanStats:
+      type: object
+      required: [totalKeysExamined, totalDocsExamined, nReturned, executionTimeMillis]
+      properties:
+        totalKeysExamined: { type: integer, format: int64 }
+        totalDocsExamined: { type: integer, format: int64 }
+        nReturned: { type: integer, format: int64 }
+        executionTimeMillis: { type: integer, format: int64 }
+    QueryPlanComparison:
+      type: object
+      required: [name, collection, indexName, withIndex, naturalScan]
+      properties:
+        name: { type: string }
+        collection: { type: string }
+        indexName: { type: string }
+        withIndex: { $ref: '#/components/schemas/QueryPlanStats' }
+        naturalScan: { $ref: '#/components/schemas/QueryPlanStats' }
+    QueryPerformancePage:
+      type: object
+      required: [items, updatedAt]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/QueryPlanComparison' } }
+        updatedAt: { type: string, format: date-time }
+    Event:
+      type: object
+      required: [eventId, deviceId, timestamp, eventType, message, source, severity, schemaVersion]
+      properties:
+        eventId: { type: string }
+        deviceId: { type: string }
+        timestamp: { type: string, format: date-time }
+        eventType: { type: string }
+        metricName: { type: string }
+        observedValue: { type: number }
+        threshold: { type: number }
+        message: { type: string }
+        source: { type: string }
+        severity: { type: string }
+        incidentId: { type: string }
+        schemaVersion: { type: integer }
+    TimelineItem:
+      type: object
+      required: [status, at]
+      properties:
+        status: { type: string }
+        at: { type: string, format: date-time }
+        note: { type: string }
+        by: { type: string }
+    Incident:
+      type: object
+      required: [incidentId, title, description, severity, status, eventIds, affectedDeviceIds, firstSeenAt, lastSeenAt, timeline, schemaVersion]
+      properties:
+        incidentId: { type: string }
+        title: { type: string }
+        description: { type: string }
+        severity: { type: string, enum: [critical, high, medium, low] }
+        status: { type: string, enum: [open, acknowledged, investigating, resolved] }
+        eventIds: { type: array, items: { type: string } }
+        affectedDeviceIds: { type: array, items: { type: string } }
+        firstSeenAt: { type: string, format: date-time }
+        lastSeenAt: { type: string, format: date-time }
+        resolvedAt: { type: string, format: date-time, nullable: true }
+        correlationKey: { type: string }
+        timeline: { type: array, items: { $ref: '#/components/schemas/TimelineItem' } }
+        schemaVersion: { type: integer }
+    IncidentUpdate:
+      type: object
+      properties:
+        status: { type: string, enum: [open, acknowledged, investigating, resolved] }
+        assignee: { type: string, nullable: true }
+        note: { type: string }
+    DevicePage:
+      type: object
+      required: [items, total, skip, limit]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Device' } }
+        total: { type: integer }
+        skip: { type: integer }
+        limit: { type: integer }
+    IncidentPage:
+      type: object
+      required: [items, total, skip, limit]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Incident' } }
+        total: { type: integer }
+        skip: { type: integer }
+        limit: { type: integer }
+    DashboardSummary:
+      type: object
+      required: [devicesByStatus, incidentsBySeverity, recentEvents, updatedAt]
+      properties:
+        devicesByStatus:
+          type: object
+          additionalProperties: { type: integer }
+        incidentsBySeverity:
+          type: object
+          additionalProperties: { type: integer }
+        recentEvents: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        updatedAt: { type: string, format: date-time }

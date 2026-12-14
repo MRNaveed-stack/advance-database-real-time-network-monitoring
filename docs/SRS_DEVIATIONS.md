@@ -1,0 +1,45 @@
+# SRS deviations and verification gaps
+
+The proposal at [Real_Time_Network_Monitoring_RMS_Exact_Format.docx](Real_Time_Network_Monitoring_RMS_Exact_Format.docx) is unchanged. This list compares its stated requirements and proposed design with current code, schema, and deployment. “Implemented” means code/schema is present, not that it is deployed in production.
+
+## Requirement comparison
+
+| SRS item | Current implementation | Status / difference |
+|---|---|---|
+| Simulated devices and selected VirtualBox Kali Linux VM | Local Windows services plus Ubuntu VM `linux-01`. Windows host also reports as `windows-01`. Kali is not used or touched. | **Deviation:** Ubuntu replaces Kali and Windows is an added real source under the owner's instruction. Kali collection is unmet. |
+| Windows platform and VirtualBox source | API, database, dashboard, simulator and Windows agent run on Windows; Ubuntu is the one monitored VM. | **Implemented with the source change above.** |
+| Go, MongoDB, React + TypeScript | Current backend/agent/simulator, database and dashboard use these technologies. | **Implemented.** |
+| Collect telemetry from simulated devices and selected VM | Simulator and agents collect supported telemetry. Linux device is Ubuntu, not Kali. | **Partial/deviation:** Kali source absent. Ubuntu CIDR interface filter is unset; it can include NAT interface readings and the stored inventory contains NAT/older rows. |
+| Device identity/status, timestamped data, payload validation | Registration refreshes `lastSeenAt`; metrics are timestamped and validated; missing timestamps display “Never”. | **Implemented.** Current read-only snapshot showed both agents up and current. |
+| Proposed metrics: CPU, memory, bandwidth, latency, packet loss, availability | Agent and simulator also store disk usage; agent reports CPU/memory/disk, bandwidth deltas and configured TCP probe fields. | **Extended schema:** `diskUsage` added. Some probe metrics depend on target/configuration and what the host can measure. |
+| Configurable threshold detection | API evaluates CPU, memory, disk, latency, loss, availability and a configurable consecutive-breach count. | **Implemented.** Three older open real-device threshold incidents remain; current samples were below their thresholds. |
+| Event correlation and incident management | Backend writes correlated events/incidents and timelines; cascade demonstration has synthetic topology/device failures. | **Implemented for supported flows.** General network root-cause inference is not implemented. |
+| Health/trends/incidents and real-time updates | Dashboard includes Overview, Devices/detail, Interfaces, Map, Topology, Incidents/detail, Cascade, Settings, Users and Query Performance. REST/SSE use MongoDB Change Streams. | **Implemented locally.** Prior page walkthrough and tests passed; load/usability at production scale is not verified. |
+| Proposed device/interface/metric/event/incident collections | Those are present, plus logs, device links, rollups, live feed, stream state, archive/overflow and isolated query demo collections. | **Extended schema.** Regular collections also use MongoDB JSON Schema validators; Go validates time-series metrics. App documents add `schemaVersion`; devices add `ingestTokenHash`; interfaces add extended-reference `deviceName`; metrics add `diskUsage`; incidents add `assignee`, embedded `timeline` and optional `recentEvents`; users add `forcePasswordChange`; settings add `consecutiveBreaches`. See `mongo/init/00-create-collections.js` and `mongo/schema/validators.json`. |
+| Optional `services` collection/checks | Collection and indexes exist; no active service-check runner or agent check path was found. | **Schema only / unfinished.** |
+| Optional alert records/delivery | Backend stores dashboard-channel alert records with incidents. No email/webhook delivery worker found. | **Partial:** dashboard records exist; email/webhook delivery is not implemented. |
+| Optional users/auth; no plaintext passwords | JWT, bcrypt password hashes and admin/operator/viewer role checks exist. Hash is excluded from API JSON. | **Implemented.** External identity integration/security audit not verified. |
+| MongoDB time-series, indexes, aggregation, retention | Time-series metrics, indexes, TTL, aggregation/rollups, query explain UI and demo data exist. | **Implemented locally.** 500,000 bulk metric samples are a demo scale, not a capacity guarantee. |
+| TTL for telemetry, never incidents | Metrics and logs have TTL; incidents do not. Resolved archive pipeline exists. | **Implemented locally.** Long-term production retention behavior is not certified. |
+| GeoJSON and optional geospatial search/Change Streams | Device GeoJSON, 2dsphere index, near/within API, local replica set, Change Stream and SSE exist. | **Implemented and previously exercised locally.** Single-member rs0 does not test failover or replication lag. |
+| Store only values measured/generated by source | Agents collect metrics; demo records are marked; raw public LogHub lines are not stored. | **Mostly met for current writers.** 3,359 older Ubuntu log documents remain. Their message contents were not inspected, so personal-content status is **not verified**. New Ubuntu log paths are unset. |
+| Three modules/team responsibilities | Collection, database/incident and UI/API code boundaries are present. | Module separation exists; contribution/member allocation is not verified from runtime code. |
+| Three main functionality goals | Unified ingestion, MongoDB analytics/detection and dashboard are present for local scope. | **Implemented** except Kali source and delivery/service-check gaps above. |
+| Similar-product comparison, project domain, industrial-project designation and listed Visual Studio Code IDE | Proposal context, not runtime behavior. | No comparison feature is required. The repository does not establish which editor was used, so IDE use is not verified. The proposal remains unchanged. |
+| Hardware requirements | Proposal says exact CPU/RAM/storage requirements are to be confirmed. | **Unspecified in SRS.** No hardware target can be certified. |
+
+## Deployment and local security scope
+
+The SRS does not require AWS. Terraform and cloud scripts are prepared but **not deployed**. Current deployment is local without Docker/AWS. HTTPS certificates, cloud instance controls, S3 backups/restore, SES, and AWS production health are **not verified**.
+
+The local API uses HTTP on the host-only network. Windows Firewall scopes inbound TCP 8080 to `192.168.56.0/24`; MongoDB binds to localhost. This does not establish production TLS or internet-facing security.
+
+The Ubuntu agent has no log paths, but its `RMS_INTERFACE_CIDRS` setting is absent despite the operator's host-only collection requirement. The collector may therefore report non-host-only interfaces. This is a current local gap. Changing runtime config or removing stored interface rows would change configuration/database state and was not done in this docs-only pass.
+
+The owner asked to check the three-second silence rule against the SRS. The SRS defines no numeric timeout. Code uses max(three poll intervals, 15 seconds); at one-second polling, three seconds is insufficient to trigger silence. When telemetry resumes, backend-generated silence incidents are resolved. This is **not an SRS deviation**.
+
+## Verification state
+
+Read-only checks on 2026-12-14 found dashboard/API responding, authenticated local MongoDB `rs0`, both agents reporting current data, host-only address present, Ubuntu service active/enabled, `.env.local` ignored, and the Windows API firewall rule scoped to `192.168.56.0/24`. Counts: 30 devices (28 simulated, two live), 32 links, 500,000 bulk metrics, 26,317 query-demo metrics, and 203,625 logs.
+
+The earlier full local run passed backend/Mongo integration tests, agent and simulator Go tests, frontend unit tests, Mongo demos, synthetic alert checks, app stop/start and Phase 7 checks. Tests were not rerun for this documentation-only update. Production-scale behavior, multi-member replication, cloud deployment/restore, retained Ubuntu log contents, and Linux host-only interface filtering remain unverified.

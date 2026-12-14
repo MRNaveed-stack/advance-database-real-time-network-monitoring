@@ -1,0 +1,14 @@
+variable "project_name" { type = string }
+variable "environment" { type = string }
+variable "region" { type = string }
+variable "ami_id" { type = string }
+variable "instance_type" { type = string }
+variable "root_volume_size" { type = number }
+variable "private_subnet_id" { type = string }
+variable "agents_security_group_id" { type = string }
+variable "sim_security_group_id" { type = string }
+variable "instance_profile_names" { type = map(string) }
+variable "parameter_path" { type = string }
+variable "user_data_template" { type = string }
+variable "simulator_user_data_template" { type = string }
+variable "storage_kms_key_arn" { type = string }

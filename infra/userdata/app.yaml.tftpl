@@ -1,0 +1,148 @@
+#cloud-config
+write_files:
+  - path: /usr/local/sbin/rms-bootstrap-app
+    owner: root:root
+    permissions: '0750'
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export DEBIAN_FRONTEND=noninteractive
+      for attempt in $(seq 1 8); do
+        if apt-get update -o Acquire::Retries=5; then break; fi
+        [ "$attempt" -lt 8 ] || { logger -t rms-bootstrap-app 'Ubuntu package index failed after retries.'; exit 1; }
+        sleep 15
+      done
+      apt-get -o Acquire::Retries=5 install -y awscli ca-certificates curl debian-keyring debian-archive-keyring apt-transport-https gnupg
+      curl --retry 5 --retry-all-errors -fsSL https://dl.cloudsmith.io/public/caddy/stable/gpg.key | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+      curl --retry 5 --retry-all-errors -fsSL https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt -o /etc/apt/sources.list.d/caddy-stable.list
+      for attempt in $(seq 1 8); do
+        if apt-get update -o Acquire::Retries=5; then break; fi
+        [ "$attempt" -lt 8 ] || { logger -t rms-bootstrap-app 'Caddy package index failed after retries.'; exit 1; }
+        sleep 15
+      done
+      apt-get -o Acquire::Retries=5 install -y caddy
+      useradd --system --home-dir /var/lib/rms --create-home --shell /usr/sbin/nologin rms || true
+      install -d -o rms -g rms -m 0750 /opt/rms/releases /var/lib/rms
+      install -d -o root -g rms -m 0750 /etc/rms
+      grep -qE '^[[:space:]]*@@MONGO_PRIVATE_IP@@[[:space:]]+mongo-01([[:space:]]|$)' /etc/hosts || printf '@@MONGO_PRIVATE_IP@@ mongo-01\n' >> /etc/hosts
+      systemctl disable --now caddy >/dev/null 2>&1 || true
+      cat > /etc/caddy/Caddyfile <<'CADDY'
+      :80 {
+        respond "RMS deployment is pending" 503
+      }
+      CADDY
+      cat > /etc/systemd/system/rms-api.service <<'UNIT'
+      [Unit]
+      Description=RMS Go API
+      After=network-online.target
+      Wants=network-online.target
+      [Service]
+      Type=simple
+      User=rms
+      Group=rms
+      EnvironmentFile=/etc/rms/api.env
+      ExecStart=/opt/rms/current/api/rms-api
+      Restart=on-failure
+      RestartSec=3
+      NoNewPrivileges=true
+      PrivateTmp=true
+      ProtectSystem=strict
+      ProtectHome=true
+      ReadWritePaths=/var/lib/rms
+      RestrictSUIDSGID=true
+      LockPersonality=true
+      [Install]
+      WantedBy=multi-user.target
+      UNIT
+      cat > /usr/local/sbin/rms-deploy-app <<'DEPLOY'
+      #!/usr/bin/env bash
+      set -euo pipefail
+      release_id="$1"
+      bucket="$2"
+      domain="$3"
+      region='@@AWS_REGION@@'
+      parameter_path='@@PARAMETER_PATH@@'
+      fetch_secret() { aws ssm get-parameter --region "$region" --name "$parameter_path/$1" --with-decryption --query Parameter.Value --output text; }
+      release_dir="/opt/rms/releases/$release_id"
+      install -d -o rms -g rms -m 0750 "$release_dir" "$release_dir/api" "$release_dir/frontend"
+      aws s3 cp "s3://$bucket/releases/$release_id/api/linux/arm64/rms-api" "$release_dir/api/rms-api" --only-show-errors
+      checksum_manifest=$(mktemp /run/rms-checksums.XXXXXX)
+      trap 'rm -f "$checksum_manifest"' EXIT
+      aws s3 cp "s3://$bucket/releases/$release_id/SHA256SUMS" "$checksum_manifest" --only-show-errors
+      expected_checksum=$(awk '$2 == "api/linux/arm64/rms-api" { print $1 }' "$checksum_manifest")
+      actual_checksum=$(sha256sum "$release_dir/api/rms-api" | awk '{ print $1 }')
+      [ -n "$expected_checksum" ] && [ "$expected_checksum" = "$actual_checksum" ] || { echo 'API binary checksum verification failed.' >&2; exit 1; }
+      aws s3 sync "s3://$bucket/releases/$release_id/frontend/" "$release_dir/frontend/" --only-show-errors
+      chown -R rms:rms "$release_dir"
+      chmod 0750 "$release_dir/api/rms-api"
+      fetch_secret mongo/tls/ca-cert > /etc/rms/mongo-ca.pem
+      chmod 0640 /etc/rms/mongo-ca.pem
+      app_password=$(fetch_secret mongo/app-password)
+      jwt_secret=$(fetch_secret auth/jwt-signing-key)
+      kali_token=$(fetch_secret ingest/kali-01)
+      linux1_token=$(fetch_secret ingest/linux-01)
+      linux2_token=$(fetch_secret ingest/linux-02)
+      sim_token=$(fetch_secret ingest/sim-01)
+      admin_email=$(aws ssm get-parameter --region "$region" --name "$parameter_path/users/seed-admin-email" --query Parameter.Value --output text 2>/dev/null || true)
+      install -m 0640 -o root -g rms /dev/null /etc/rms/api.env
+      {
+        printf 'RMS_LISTEN_ADDR=:8080\nRMS_MONGODB_DATABASE=rms\n'
+        printf 'RMS_MONGODB_URI=mongodb://rmsApp:%s@mongo-01:27017/rms?authSource=rms&replicaSet=rs0&tls=true&tlsCAFile=/etc/rms/mongo-ca.pem\n' "$app_password"
+        printf 'RMS_JWT_SECRET=%s\nRMS_ALLOWED_ORIGIN=https://%s\n' "$jwt_secret" "$domain"
+        token_json=$(printf '{"kali-01":"%s","linux-01":"%s","linux-02":"%s","sim-01":"%s"}' "$kali_token" "$linux1_token" "$linux2_token" "$sim_token")
+        token_json=${token_json//\"/\\\"}
+        printf 'RMS_DEVICE_TOKENS_JSON="%s"\n' "$token_json"
+      } > /etc/rms/api.env
+      unset app_password jwt_secret kali_token linux1_token linux2_token sim_token
+      chown root:rms /etc/rms/api.env
+      chmod 0640 /etc/rms/api.env
+      ln -sfn "$release_dir" /opt/rms/current
+      {
+        printf '{\n'
+        if [ -n "$admin_email" ]; then printf '  email %s\n' "$admin_email"; fi
+        cat <<'CADDY'
+        servers {
+          protocols h1 h2 h3
+        }
+      }
+      CADDY
+        cat <<CADDY
+      $domain {
+        encode zstd gzip
+        header {
+          Strict-Transport-Security "max-age=31536000; includeSubDomains"
+          X-Content-Type-Options "nosniff"
+          Referrer-Policy "strict-origin-when-cross-origin"
+          X-Frame-Options "DENY"
+        }
+        tls {
+          protocols tls1.2 tls1.3
+        }
+        handle /api/* {
+          reverse_proxy 127.0.0.1:8080
+        }
+        handle /healthz {
+          reverse_proxy 127.0.0.1:8080
+        }
+        handle /readyz {
+          reverse_proxy 127.0.0.1:8080
+        }
+        handle {
+          root * /opt/rms/current/frontend
+          try_files {path} /index.html
+          file_server
+        }
+      }
+      CADDY
+      } > /etc/caddy/Caddyfile
+      unset admin_email
+      caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      systemctl daemon-reload
+      systemctl enable --now rms-api.service
+      systemctl enable --now caddy.service
+      systemctl restart rms-api.service
+      DEPLOY
+      chmod 0750 /usr/local/sbin/rms-deploy-app
+      logger -t rms-bootstrap-app 'Caddy and hardened API service are installed; TLS starts after deployment supplies the DNS name.'
+runcmd:
+  - [bash, -lc, /usr/local/sbin/rms-bootstrap-app]
